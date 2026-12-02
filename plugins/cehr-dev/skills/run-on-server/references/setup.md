@@ -12,7 +12,7 @@ you the entry it would write. When you say yes it runs `accept <alias>`.
 
 The jobs of those repositories are fixed in `scripts/remote.py` (`MODULES` and `RUN`:
 training, features, probing, prediction, generation) and are allowed on every listed
-server, so your file does not repeat them. A new plugin version can change them. The
+server, also one you listed earlier, so your file does not repeat them. A new plugin version can change them. The
 default entry sets logs in `~/cc_logs` on the server and the reading of logs and metrics
 there. Give more folders to read with `--read-root`. The agent cannot allow any other
 command: for that, add it to `run` yourself, with `servers-template.json` as the reference.
@@ -30,9 +30,15 @@ The address is asked from your machine, so `git ls-remote <address>` must work t
 without a password prompt. Before each job the server hashes every tracked file again and
 refuses a changed or missing one, and any `.py`, `.pyc` or `.so` file that is not in the
 commit and sits in the repository's top folder, in `src/`, or beside the Python script
-being run. An extra package in the top folder counts too. Untracked logs, configs,
-shell scripts and output folders do not matter. `PYTHONPATH` may only name the checked repositories or
-their `src` folder.
+being run. An extra package in the top folder counts too. If the job is a script, shell
+or Python, it must be in the commit too, so a script outside the repository never starts.
+Other untracked files do not matter.
+
+Jobs of `cehrgpt-turbo` need the listed `cehrgpt` checkout to match as well, even if turbo
+has its own installed copy, because the script cannot tell which one it imports.
+`CEHRGPT_HOME` is set to that checkout for them; without a listed `cehrgpt`,
+`run_linear_prob.sh` of turbo does not run. `PYTHONPATH` and `CEHRGPT_HOME` may only name
+checked repositories or their `src` folder.
 
 ## Turning the guard off
 
@@ -52,7 +58,7 @@ With that file and no server list, the hook stands down and direct ssh works as 
 | `repos` | The repositories on the server, each under a name you choose. Add one entry per repository. With more than one, `start` and `git` take `--repo <name>`. |
 | `path` | The repository folder. Its jobs start there; `git` runs there. |
 | `setup` | Run before every job of that repository, for example to activate its environment. |
-| `run` | Optional for `cehrgpt` and `cehrgpt-turbo`. Commands a job may be besides the fixed ones, each with any arguments after it. `python -m` also covers `python -u -m` and `torchrun`. Each entry names one job. One that does not, such as `bash scripts/`, `python -m cehrgpt.` or `python -m cehrgpt_turbo.run` with no module after it, is ignored. |
+| `run` | Optional for `cehrgpt` and `cehrgpt-turbo`. Commands a job may be besides the fixed ones, each with any arguments after it. `python -m` also covers `python -u -m` and `torchrun`. Each entry should name one job. A bare `python`, `bash`, `sh`, `zsh`, `torchrun` or `uv run`, with or without options, is ignored, and so are `bash scripts/`, `python -m cehrgpt.` and `python -m cehrgpt_turbo.run` with nothing after them. Other launchers, such as `env` or `accelerate launch`, are not recognised: alone, they allow anything after them. |
 | `github` | The repository's address, `https://github.com/<owner>/<name>` or `git@github.com:<owner>/<name>`. Without it nothing starts. |
 | `log_dir` | Where a started job writes `<name>.log`. Must be inside a `read_roots` folder. |
 | `read_roots` | Folders whose logs and metrics may be read. Absolute paths. |
@@ -80,7 +86,8 @@ trims it.
   host, whatever the server, and blocks edits to this folder. It blocks by default,
   before any server is listed.
 - The hook also reads the Python code a command runs, inline or in the script it names,
-  and blocks it if it starts ssh. It does not follow imports or read other languages,
+  and blocks it if it starts ssh. It does not follow imports, find scripts started in other
+  ways (a program without `.py`, `runpy`, a pipe from a file) or read other languages,
   and it does not stop `git` from reaching a server over ssh.
 - Both run on your machine and match text, so they stop mistakes, not a determined
   bypass. Two stronger layers are yours to add:

@@ -10,8 +10,8 @@ training logs and metrics. You may never read the data yourself: not a row, not 
 sample. A listed script may compute on it and write summary metrics, and those you may
 read.
 
-This text is not what enforces that. `scripts/remote.py` refuses anything outside the
-user's list, a hook blocks every direct ssh, and a job's output goes to a log file on
+This text is not what enforces that. `scripts/remote.py` refuses anything outside its
+fixed jobs and the user's list, a hook blocks every direct ssh, and a job's output goes to a log file on
 the server instead of coming back to you. Nothing is allowed until a server is listed.
 
 ## The commands
@@ -53,7 +53,7 @@ job is not listed there, or there is no such section, ask the user which command
 
 **The code must be what is on GitHub.** `start` refuses unless the checkout is at the
 latest commit of a branch on GitHub, with no changed file and no extra Python file
-where an import would find it. Jobs of cehrgpt-turbo need the cehrgpt checkout to match
+where an import would find it. A script it runs must be in that commit. Jobs of cehrgpt-turbo need the cehrgpt checkout to match
 too. Tell the user which file or commit differs. Do not delete, commit or push anything to
 get past it; a `git pull` or `checkout` needs their word, as always. When a repository has
 no GitHub address listed, offer the user `propose <server> --code`.
@@ -63,9 +63,10 @@ copying files off the server, and no job whose purpose is to print data into a l
 Tell the user what was refused and why, then ask them to run it themselves and paste the
 result, or to add it to their list.
 
-**The list is the user's.** `~/.config/cehr-dev/servers.json` says what may run and be
-read. For a server that is not listed, offer the default: `propose <server>` shows an
-entry that allows a fixed set of cehrgpt and cehrgpt-turbo jobs there, and `accept <server>`
+**The list is the user's.** `~/.config/cehr-dev/servers.json` says which servers may be
+used, what may be read, and which jobs may run besides the fixed cehrgpt and cehrgpt-turbo
+ones in `remote.py`. For a server that is not listed, offer the default: `propose <server>` shows an
+entry that allows those fixed jobs there, and `accept <server>`
 writes it. Show the user the proposal and run `accept` only after they say yes, also when
 it adds `--code` to a listed server. You
 never write or change the file any other way, and anything beyond the default is the

@@ -3,7 +3,9 @@
 
 Blocks a shell command that runs ssh, scp, sftp, or rsync to a host, and any change to
 ~/.config/cehr-dev, which is the user's. A command that only mentions ssh is left alone.
-Python code a command runs, inline or in the script it names, may not start ssh either.
+Python code a command runs, inline or in the script it names, may not start ssh either. A
+command that runs python counts as inline code as a whole, so one that also mentions
+subprocess and a quoted "ssh", say in a commit message, is blocked too.
 It blocks by default; the user turns it off by creating ~/.config/cehr-dev/declined
 while no server is listed.
 """
@@ -23,7 +25,10 @@ OWN_PATH = re.compile(r"^(~|/|\$HOME|\$\{HOME\}).*\.config/cehr-dev")
 # the one script that may start ssh: this plugin's own copy
 REMOTE_PY = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                           "../skills/run-on-server/scripts/remote.py"))
-PYTHON_SCRIPT = re.compile(r"\bpython[\d.]*\s+(?:-\w+\s+)*([^\s;&|]+\.py)\b")
+# python [options] x.py, python < x.py, uv run x.py, ./x.py; and python -m x
+PYTHON_SCRIPT = re.compile(r"(?:\bpython[\d.]*[ \t]+(?:(?!-[mc]\b)[^\s;&|]+[ \t]+)*?<?|\buv[ \t]+run[ \t]+(?:-\S+[ \t]+)*"
+                           r"|(?:^|[\n;&|(])[ \t]*)([^\s;&|<]+\.py)(?![\w./:-])")
+PYTHON_MODULE = re.compile(r"\bpython[\d.]*[ \t]+(?:-[^\s;&|]+[ \t]+)*?-m[ \t]*([\w.]+)")
 SSH_LIBRARY = re.compile(r"\b(?:import|from)\s+(?:paramiko|asyncssh|fabric|pexpect)\b")
 STARTS_PROGRAM = re.compile(r"\b(?:subprocess|create_subprocess_\w+|pty\.spawn|os\.(?:system|popen|exec\w+|spawn\w+|posix_spawn\w*))\b")
 QUOTED_SSH = re.compile(r"""["'](?:/[\w/.-]*/)?(?:%s)["'\s\\]""" % "|".join(sorted(REMOTE)))
@@ -61,13 +66,11 @@ def blocked(line):
 
 def python_ssh(command, cwd):
     """Whether a command runs Python code that starts ssh: inline, or in the script it names. Best effort."""
-    if not re.search(r"\bpython[\d.]*\b", command):
-        return False
-    plain = command.replace('"', "").replace("'", "")
+    plain = command.replace('"', "").replace("'", "").replace("\\\n", " ")
     os.environ.update(re.findall(r"(?:^|[\s;&])([A-Za-z_]\w*)=([^\s;&|]+)", plain))  # S=/dir; python3 $S/x.py
     folders = [cwd] + re.findall(r"\bcd\s+([^\s;&|]+)", plain)
-    texts = [command]
-    for script in PYTHON_SCRIPT.findall(plain):
+    texts = [command] if re.search(r"\bpython[\d.]*\b", command) else []
+    for script in PYTHON_SCRIPT.findall(plain) + [m.replace(".", "/") + ".py" for m in PYTHON_MODULE.findall(plain)]:
         for folder in folders:
             path = os.path.realpath(os.path.join(cwd, *(os.path.expanduser(os.path.expandvars(p)) for p in (folder, script))))
             if path != REMOTE_PY and os.path.isfile(path):

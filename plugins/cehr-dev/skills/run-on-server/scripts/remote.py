@@ -29,8 +29,8 @@ RUN = {"cehrgpt": [f"python -m {m}" for m in MODULES] + ["bash scripts/run_linea
 # the hierarchical model goes through the launcher; the probe fit and the original model do not
 RUN["cehrgpt-turbo"] = ([f"python -m cehrgpt_turbo.run {m}" for m in MODULES] + RUN["cehrgpt"]
                         + ["python scripts/build_phenotypes.py"])
-# a list entry that names no single job, such as `bash scripts/`: it allows nothing
-CATCH_ALL = re.compile(r"[./]$|^(python3?( -u)?( -c| -m( cehrgpt_turbo\.run)?)?|bash|sh|torchrun|)$")
+# a list entry that is only an interpreter or launcher, or ends in a bare `scripts/` or `cehrgpt.`: it allows nothing
+CATCH_ALL = re.compile(r"^(uv run ?)?(\S*/)?(python[\d.]*|bash|sh|zsh|torchrun|)( -\S+)*( cehrgpt_turbo\.run| \S*[./])?$")
 # cehrgpt_turbo.run options without a value; the others are written --name=value before the module
 TURBO_FLAGS = {"--group_summary_token", "--remove_duplicates", "--one_shot_decoder", "--one_shot_isolated",
                "--train_one_shot_only", "--one_shot_generation"}
@@ -52,11 +52,12 @@ STATUS = ("nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.
 TORCHRUN = ["nproc_per_node", "nnodes", "master_port", "standalone"]
 GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # exits 4 unless the folder's files are those of commit {head}: every tracked file is hashed again with a fresh
-# index, and no other Python file may sit where an import would find it
+# index, the job's script is one of them, and no other Python file may sit where an import would find it
 SAME_CODE = r"""( cd {path} && export GIT_NO_REPLACE_OBJECTS=1 GIT_INDEX_FILE="$(mktemp -u)" || exit 4
 trap 'rm -f "$GIT_INDEX_FILE" "$GIT_INDEX_FILE.names"' EXIT
 g() {{ git --git-dir=.git --work-tree=. -c core.fsmonitor=false -c core.sparseCheckout=false "$@"; }}
 [ "$(g rev-parse HEAD)" = {head} ] && g read-tree {head} && g update-index --refresh && g ls-files > "$GIT_INDEX_FILE.names" || exit 4
+[ -z {script} ] || grep -qxF -e {script} "$GIT_INDEX_FILE.names" || {{ echo {script}: not in the commit; exit 4; }}
 code() {{ find -L "$@" \( -name '*.py' -o -name '*.pyc' -o -name '*.so' \) ! -path '*/__pycache__/*' 2>/dev/null; }}
 ! {{ code . -maxdepth 1; find -L . -mindepth 2 -maxdepth 2 -name '__init__.*' 2>/dev/null; code {folders}; }} |
 sed 's|^\./||' | grep -vxF -f "$GIT_INDEX_FILE.names" | sed 's|$|: not in the commit|' | grep . ) ||
@@ -126,9 +127,14 @@ def check_path(cfg, server, path):
     return path
 
 
+def kind(name, repo):
+    """Which known repository this is, by its name or its folder."""
+    return next((k for k in (name, posixpath.basename(repo["path"].rstrip("/"))) if k in RUN), None)
+
+
 def jobs(name, repo):
     """What a repository may run: the fixed jobs if it is a known one, and the user's own."""
-    return (RUN.get(name) or RUN.get(posixpath.basename(repo["path"].rstrip("/"))) or []) + repo.get("run", [])
+    return RUN.get(kind(name, repo), []) + repo.get("run", [])
 
 
 def repository(server, name):
@@ -162,20 +168,28 @@ def plain_command(words):
 
 def listed(command, entry):
     """Whether a list entry names this job; arguments may follow it."""
-    entry = entry.strip().replace("python -u -m ", "python -m ")
+    entry = entry.strip().replace("python -u ", "python ")
     return not CATCH_ALL.search(entry) and f"{command} ".startswith(f"{entry} ")
 
 
 def job_code(server, repo):
-    """The repositories whose code a job runs: its own, and the cehrgpt checkout that cehrgpt-turbo imports."""
-    return [repo] + [r for name, r in server["repos"].items()
-                     if r is not repo and "cehrgpt" in (name, posixpath.basename(r["path"].rstrip("/")))]
+    """The repositories whose code a job may run: its own and, for cehrgpt-turbo, the listed cehrgpt checkout."""
+    kinds = [(kind(name, r), r) for name, r in server.get("repos", {}).items()]
+    turbo = any(r is repo and k == "cehrgpt-turbo" for k, r in kinds)
+    return [repo] + [r for k, r in kinds if turbo and k == "cehrgpt"]
+
+
+def job_script(words):
+    """The script file a job runs, or an empty string for a module."""
+    plain = plain_command(words).split()
+    if plain[1:2] == ["-m"]:
+        return ""
+    return next((w for w in plain if w.endswith((".py", ".sh"))), plain[1] if plain[0] in ("bash", "sh") and plain[1:] else "")
 
 
 def code_check(host, server, repo, words):
     """Shell lines that stop a start unless the code on the server is the tip of a branch on GitHub."""
-    script = next((w for w in words[:3] if w.endswith(".py")), None)  # python also imports from its script's folder
-    lines = ""
+    job, lines = job_script(words), ""
     for r in job_code(server, repo):
         url = r.get("github", "")
         if not GITHUB.match(url):
@@ -185,11 +199,16 @@ def code_check(host, server, repo, words):
                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         if tips.returncode:
             fail(f"cannot read the branches of {url}: {tips.stderr.strip()[:200]}")
-        head = ssh(host, f"git -C {quote(r['path'])} rev-parse HEAD")[1].strip()
+        head = (ssh(host, f"git -C {quote(r['path'])} rev-parse HEAD")[1].split() or [""])[0]  # warnings may follow
         if head not in [line.split()[0] for line in tips.stdout.splitlines()]:
             fail(f"{r['path']} is at {head[:60]}, which is not the latest commit of any branch of {url}")
-        folders = ["src"] + ([posixpath.dirname(script) or "."] if script and r is repo else [])
-        lines += SAME_CODE.format(path=quote(r["path"]), head=head, folders=" ".join(map(quote, folders)))
+        # turbo's run_linear_prob.sh runs the one of cehrgpt
+        script = job if r is repo or job == "scripts/run_linear_prob.sh" else ""
+        if script:
+            script = posixpath.relpath(posixpath.join(r["path"], script), r["path"])
+        # python also imports from its script's folder
+        folders = ["src"] + ([posixpath.dirname(script) or "."] if script.endswith(".py") else [])
+        lines += SAME_CODE.format(path=quote(r["path"]), head=head, script=quote(script), folders=" ".join(map(quote, folders)))
     return lines
 
 
@@ -198,9 +217,7 @@ def job_command(server, repo, env, words):
     if not any(listed(plain_command(words), entry) for entry in repo.get("run", [])):
         hint = f"; before -m, torchrun takes only --{', --'.join(TORCHRUN)}" if words[0] == "torchrun" else ""
         hint += "; cehrgpt_turbo.run options are written --name=value" if "cehrgpt_turbo.run" in words else ""
-        if any(CATCH_ALL.search(entry.strip()) for entry in repo.get("run", [])):
-            hint += "; entries that name no single job are ignored"
-        fail(f"'{' '.join(words)}' is not a listed command: {repo.get('run', [])}{hint}")
+        fail(f"'{' '.join(words)}' is not a listed command: {repo.get('run', [])}; an entry must spell out one job{hint}")
     for word in words:
         if not SAFE_ARG.match(word) or ".." in word:
             fail(f"argument '{word}' is not allowed (quotes, spaces, shell syntax, or '..')")
@@ -208,9 +225,12 @@ def job_command(server, repo, env, words):
         if "=" not in item or item.split("=")[0] not in server.get("env", []) or not SAFE_ARG.match(item):
             fail(f"variable '{item}' is not allowed; listed variables: {server.get('env', [])}")
         roots = [r["path"].rstrip("/") + end for r in job_code(server, repo) for end in ("", "/src")]
-        if item.startswith("PYTHONPATH=") and any(p.rstrip("/") not in roots for p in item[11:].split(":")):
-            fail(f"PYTHONPATH may only name checked code: {roots}")
-    return " ".join(env + words)
+        name, value = item.split("=", 1)
+        if name in ("PYTHONPATH", "CEHRGPT_HOME") and any(p.rstrip("/") not in roots for p in value.split(":")):
+            fail(f"{name} may only name checked code: {roots}")
+    # cehrgpt-turbo finds cehrgpt's scripts through CEHRGPT_HOME: always the checked folder
+    home = [f"CEHRGPT_HOME={quote(r['path'])}" for r in job_code(server, repo)[1:2]]
+    return " ".join(env + home + words)
 
 
 def parse_args():
@@ -291,7 +311,7 @@ def remote_command(args, cfg, server, host):
     if rc:
         fail(f"{args.path} does not exist on {host}")
     # checked again where it really points: a symlink must not lead to data
-    return f"tail -n {max(1, min(args.n, 300))} -- {quote(check_path(cfg, server, real.strip()))} | cut -c1-400"
+    return f"tail -n {max(1, min(args.n, 300))} -- {quote(check_path(cfg, server, real.splitlines()[0]))} | cut -c1-400"
 
 
 def main():
