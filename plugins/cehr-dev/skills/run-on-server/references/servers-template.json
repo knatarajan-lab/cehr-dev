@@ -15,9 +15,8 @@
           "path": "/absolute/path/to/the/repository",
           "setup": "source .venv/bin/activate",
           "run": [
-            "python -m <package>.",
-            "python -u -m <package>.",
-            "bash scripts/"
+            "python -m <package>.<module>",
+            "bash scripts/<script>.sh"
           ]
         }
       },

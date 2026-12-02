@@ -93,7 +93,7 @@ never approves, requests changes or merges.
 ```
 
 On first use the agent offers to set up your server list: name an ssh alias and it
-proposes an entry that allows every cehrgpt and cehrgpt-turbo command on that server and
+proposes an entry that allows a fixed set of cehrgpt and cehrgpt-turbo jobs on that server and
 the reading of its logs and metrics, then writes it when you agree. Anything beyond that
 default is your own edit; see `plugins/cehr-dev/skills/run-on-server/references/setup.md`.
 

@@ -20,13 +20,23 @@ from shlex import quote
 
 FOLDER = os.path.expanduser("~/.config/cehr-dev")
 CONFIG, AUDIT = os.path.join(FOLDER, "servers.json"), os.path.join(FOLDER, "audit.jsonl")
-# what `accept` writes for a new server: every command of these repositories, nothing else
-PACKAGES = {"cehrgpt": "cehrgpt", "cehrgpt-turbo": "cehrgpt_turbo"}
+# what `accept` writes for a new server: these jobs of these repositories, nothing else
+MODULES = ["cehrgpt.runners.hf_cehrgpt_pretrain_runner", "cehrgpt.runners.hf_cehrgpt_finetune_runner",
+           "cehrgpt.tools.linear_prob.compute_cehrgpt_features", "cehrgpt.tools.linear_prob.train_with_cehrgpt_features",
+           "cehrgpt.time_to_event.time_to_event_prediction", "cehrgpt.generation.generate_batch_hf_gpt_sequence",
+           "cehrgpt.generation.cehrgpt_conditional_generation"]
+RUN = {"cehrgpt": [f"python -m {m}" for m in MODULES] + ["bash scripts/run_linear_prob.sh"],
+       "cehrgpt-turbo": [f"python -m cehrgpt_turbo.run {m}" for m in MODULES] + ["bash scripts/run_linear_prob.sh"]}
+# the catch-all entries `accept` used to write; it takes them out of a listed server
+OLD_RUN = ["bash scripts/"] + [f"python {u}-m {p}." for u in ("", "-u ") for p in ("cehrgpt", "cehrgpt_turbo")]
+# cehrgpt_turbo.run options without a value; the others are written --name=value before the module
+TURBO_FLAGS = {"--group_summary_token", "--remove_duplicates", "--one_shot_decoder", "--one_shot_isolated",
+               "--train_one_shot_only", "--one_shot_generation"}
 READ_NAMES = ["*.log", "trainer_state.json", "metrics.json", "*_metrics.json", "all_results.json",
               "train_results.json", "eval_results.json"]
 # folders whose total size `du` may report; a `size_names` list in the user's file replaces it
 SIZE_NAMES = ["*features_with_label", "*dataset_prepared*"]
-PROBE = ('printf "home=%s\\n" "$HOME"; for d in ' + " ".join(PACKAGES) + '; do [ -d "$HOME/$d/.git" ] && '
+PROBE = ('printf "home=%s\\n" "$HOME"; for d in ' + " ".join(RUN) + '; do [ -d "$HOME/$d/.git" ] && '
          'printf "repo=%s venv=%s\\n" "$d" "$(for v in .venv venv; do [ -f "$HOME/$d/$v/bin/activate" ] && echo $v && break; done)"; done')
 # never readable, whatever the list says
 DATA_SUFFIXES = (".parquet", ".arrow", ".feather", ".pkl", ".pickle", ".npy", ".npz", ".pt",
@@ -74,12 +84,12 @@ def proposal(host, read_roots):
     for line in out.splitlines():
         found = dict(word.split("=", 1) for word in line.split() if "=" in word)
         name, venv = found.get("repo"), found.get("venv")
-        if name in PACKAGES:
+        if name in RUN:
             repos[name] = {"path": f"{home}/{name}",
                            "setup": f"source {venv}/bin/activate" if venv in (".venv", "venv") else "true",
-                           "run": [f"python -m {PACKAGES[name]}.", f"python -u -m {PACKAGES[name]}.", "bash scripts/"]}
+                           "run": RUN[name]}
     if not repos:
-        fail(f"none of {list(PACKAGES)} found in {home} on {host}; the user writes this entry by hand")
+        fail(f"none of {list(RUN)} found in {home} on {host}; the user writes this entry by hand")
     if any(not root.startswith("/") or ".." in root for root in read_roots):
         fail("--read-root takes absolute folders")
     return {"repos": repos, "log_dir": f"{home}/cc_logs", "read_roots": [f"{home}/cc_logs"] + read_roots,
@@ -113,17 +123,36 @@ def repository(server, name):
     return repos[name]
 
 
-def job_command(server, repo, env, words):
-    """The shell line of a job: only listed commands, plain arguments, listed variables."""
-    line = module = " ".join(words)
-    if words[0] == "torchrun":  # torchrun [listed --options] -m <module>: checked as `python -m <module>`
-        rest = words[1:]
+def plain_command(words):
+    """A command as the list spells it: without -u, torchrun and its options, or the turbo launcher's options."""
+    rest = words[1:]
+    if words[0] == "torchrun":
         while rest and rest[0].startswith("--") and rest[0][2:].split("=")[0].replace("-", "_") in TORCHRUN:
             rest = rest[1:]
-        module = " ".join(["python", *rest])
-    if not any(module.startswith(prefix) for prefix in repo.get("run", [])):
-        fail(f"'{line}' does not start with a listed command: {repo.get('run', [])}"
-             + (f"; before -m, torchrun takes only --{', --'.join(TORCHRUN)}" if words[0] == "torchrun" else ""))
+    elif words[0] != "python":
+        return " ".join(words)
+    elif rest[:1] == ["-u"]:
+        rest = rest[1:]
+    if rest[:2] == ["-m", "cehrgpt_turbo.run"]:
+        options = rest[2:]
+        while options and options[0].startswith("--") and ("=" in options[0] or options[0] in TURBO_FLAGS):
+            options = options[1:]
+        rest = rest[:2] + options
+    return " ".join(["python", *rest])
+
+
+def listed(command, entry):
+    """Whether a list entry allows a command: whole words, or a prefix if the entry ends in '.' or '/'."""
+    entry = entry.replace("python -u -m ", "python -m ")
+    return f"{command} ".startswith(f"{entry} ") or (entry.endswith((".", "/")) and command.startswith(entry))
+
+
+def job_command(server, repo, env, words):
+    """The shell line of a job: only listed commands, plain arguments, listed variables."""
+    if not any(listed(plain_command(words), entry) for entry in repo.get("run", [])):
+        hint = f"; before -m, torchrun takes only --{', --'.join(TORCHRUN)}" if words[0] == "torchrun" else ""
+        hint += "; cehrgpt_turbo.run options are written --name=value" if "cehrgpt_turbo.run" in words else ""
+        fail(f"'{' '.join(words)}' is not a listed command: {repo.get('run', [])}{hint}")
     for word in words:
         if not SAFE_ARG.match(word) or ".." in word:
             fail(f"argument '{word}' is not allowed (quotes, spaces, shell syntax, or '..')")
@@ -155,15 +184,32 @@ def parse_args():
     return ap.parse_args()
 
 
-def add_server(args, cfg, host):
-    """`propose` shows the default entry for a new server; `accept` also writes it."""
-    entry = proposal(host, args.read_root)
+def refreshed(server):
+    """A listed server's entry with RUN in place of OLD_RUN; the user's own commands and all else stay."""
+    repos = {}
+    for name, repo in server.get("repos", {}).items():
+        jobs = RUN.get(name) or RUN.get(posixpath.basename(repo["path"].rstrip("/")))
+        own = [entry for entry in repo.get("run", []) if entry not in OLD_RUN + (jobs or [])]
+        repos[name] = {**repo, "run": jobs + own} if jobs else repo
+    return {**server, "repos": repos}
+
+
+def set_up_server(args, cfg, host):
+    """`propose` shows the entry of a new server, or a listed one with its jobs refreshed; `accept` also writes it."""
+    before = cfg["servers"].get(host)
+    if before and args.read_root:
+        fail(f"'{host}' is already listed; only the user changes its read_roots")
+    entry = refreshed(before) if before else proposal(host, args.read_root)
     if args.action == "accept":
+        audit(outcome="server entry written", host=host, before=before, entry=entry)
         cfg["servers"][host] = entry
         with os.fdopen(os.open(CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(cfg, f, indent=2)
-        audit(outcome="server added", host=host, entry=entry)
     print(json.dumps({host: entry}, indent=2))
+    for name, repo in (before or {}).get("repos", {}).items():
+        new = entry["repos"][name]["run"]
+        print(f"{name}: removed {[e for e in repo.get('run', []) if e not in new]}, "
+              f"added {[e for e in new if e not in repo.get('run', [])]}")
 
 
 def remote_command(args, cfg, server, host):
@@ -209,9 +255,7 @@ def main():
             cfg = json.load(f)
     server = cfg["servers"].get(host)
     if args.action in ("propose", "accept"):
-        if server:
-            fail(f"'{host}' is already listed; only the user changes an existing entry")
-        return add_server(args, cfg, host)
+        return set_up_server(args, cfg, host)
     if not server:
         fail(f"'{host}' is not a listed server (listed: {', '.join(cfg['servers']) or 'none'}). "
              f"Offer the user `propose {host}`; see references/setup.md")
