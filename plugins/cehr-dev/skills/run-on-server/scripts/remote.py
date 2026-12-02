@@ -25,8 +25,10 @@ MODULES = ["cehrgpt.runners.hf_cehrgpt_pretrain_runner", "cehrgpt.runners.hf_ceh
            "cehrgpt.tools.linear_prob.compute_cehrgpt_features", "cehrgpt.tools.linear_prob.train_with_cehrgpt_features",
            "cehrgpt.time_to_event.time_to_event_prediction", "cehrgpt.generation.generate_batch_hf_gpt_sequence",
            "cehrgpt.generation.cehrgpt_conditional_generation"]
-RUN = {"cehrgpt": [f"python -m {m}" for m in MODULES] + ["bash scripts/run_linear_prob.sh"],
-       "cehrgpt-turbo": [f"python -m cehrgpt_turbo.run {m}" for m in MODULES] + ["bash scripts/run_linear_prob.sh"]}
+RUN = {"cehrgpt": [f"python -m {m}" for m in MODULES] + ["bash scripts/run_linear_prob.sh"]}
+# the hierarchical model goes through the launcher; the probe fit and the original model do not
+RUN["cehrgpt-turbo"] = ([f"python -m cehrgpt_turbo.run {m}" for m in MODULES] + RUN["cehrgpt"]
+                        + ["python scripts/build_phenotypes.py"])
 # the catch-all entries `accept` used to write; it takes them out of a listed server
 OLD_RUN = ["bash scripts/"] + [f"python {u}-m {p}." for u in ("", "-u ") for p in ("cehrgpt", "cehrgpt_turbo")]
 # cehrgpt_turbo.run options without a value; the others are written --name=value before the module
