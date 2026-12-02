@@ -50,6 +50,18 @@ STATUS = ("nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.
           "free -g; df -h; uptime; ps -eo user,pid,etime,pcpu,rss,args --sort=-rss | head -25 | cut -c1-200")
 # torchrun options that may come before a listed `-m` module
 TORCHRUN = ["nproc_per_node", "nnodes", "master_port", "standalone"]
+GITHUB = re.compile(r"^(https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# exits 4 unless the folder's files are those of commit {head}: every tracked file is hashed again with a fresh
+# index, and no other Python file may sit where an import would find it
+SAME_CODE = r"""( cd {path} && export GIT_NO_REPLACE_OBJECTS=1 GIT_INDEX_FILE="$(mktemp -u)" || exit 4
+trap 'rm -f "$GIT_INDEX_FILE" "$GIT_INDEX_FILE.names"' EXIT
+g() {{ git --git-dir=.git --work-tree=. -c core.fsmonitor=false -c core.sparseCheckout=false "$@"; }}
+[ "$(g rev-parse HEAD)" = {head} ] && g read-tree {head} && g update-index --refresh && g ls-files > "$GIT_INDEX_FILE.names" || exit 4
+code() {{ find -L "$@" \( -name '*.py' -o -name '*.pyc' -o -name '*.so' \) ! -path '*/__pycache__/*' 2>/dev/null; }}
+! {{ code . -maxdepth 1; find -L . -mindepth 2 -maxdepth 2 -name '__init__.*' 2>/dev/null; code {folders}; }} |
+sed 's|^\./||' | grep -vxF -f "$GIT_INDEX_FILE.names" | sed 's|$|: not in the commit|' | grep . ) ||
+{{ echo 'not started: the code in '{path}' is not commit {head}'; exit 4; }}
+"""
 GIT = {"status": "status --short --branch", "fetch": "fetch", "pull": "pull --ff-only"}
 
 
@@ -149,6 +161,33 @@ def listed(command, entry):
     return not CATCH_ALL.search(entry) and f"{command} ".startswith(f"{entry} ")
 
 
+def job_code(server, repo):
+    """The repositories whose code a job runs: its own, and the cehrgpt checkout that cehrgpt-turbo imports."""
+    return [repo] + [r for name, r in server["repos"].items()
+                     if r is not repo and "cehrgpt" in (name, posixpath.basename(r["path"].rstrip("/")))]
+
+
+def code_check(host, server, repo, words):
+    """Shell lines that stop a start unless the code on the server is the tip of a listed branch on GitHub."""
+    script = next((w for w in words[:3] if w.endswith(".py")), None)  # python also imports from its script's folder
+    lines = ""
+    for r in job_code(server, repo):
+        url, branches = r.get("github", ""), r.get("branches", [])
+        if not GITHUB.match(url) or not branches or not all(BRANCH.match(b) for b in branches):
+            fail(f"{r['path']} has no `github` address and `branches` to check its code against; see references/setup.md")
+        # asked from this machine, so nothing on the server can change the answer
+        tips = subprocess.run(["git", "ls-remote", url, *[f"refs/heads/{b}" for b in branches]], capture_output=True,
+                              text=True, cwd="/", env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if tips.returncode:
+            fail(f"cannot read the branches of {url}: {tips.stderr.strip()[:200]}")
+        head = ssh(host, f"git -C {quote(r['path'])} rev-parse HEAD")[1].strip()
+        if head not in [line.split()[0] for line in tips.stdout.splitlines()]:
+            fail(f"{r['path']} is at {head[:60]}, which is not the latest commit of {branches} on GitHub")
+        folders = ["src"] + ([posixpath.dirname(script) or "."] if script and r is repo else [])
+        lines += SAME_CODE.format(path=quote(r["path"]), head=head, folders=" ".join(map(quote, folders)))
+    return lines
+
+
 def job_command(server, repo, env, words):
     """The shell line of a job: only listed commands, plain arguments, listed variables."""
     if not any(listed(plain_command(words), entry) for entry in repo.get("run", [])):
@@ -163,6 +202,9 @@ def job_command(server, repo, env, words):
     for item in env:
         if "=" not in item or item.split("=")[0] not in server.get("env", []) or not SAFE_ARG.match(item):
             fail(f"variable '{item}' is not allowed; listed variables: {server.get('env', [])}")
+        roots = [r["path"].rstrip("/") + end for r in job_code(server, repo) for end in ("", "/src")]
+        if item.startswith("PYTHONPATH=") and any(p.rstrip("/") not in roots for p in item[11:].split(":")):
+            fail(f"PYTHONPATH may only name checked code: {roots}")
     return " ".join(env + words)
 
 
@@ -185,6 +227,8 @@ def parse_args():
     p["tail"].add_argument("-n", type=int, default=50)
     for name in ("propose", "accept"):
         p[name].add_argument("--read-root", action="append", default=[], help="another folder of logs and metrics")
+        p[name].add_argument("--code", action="append", default=[], nargs=3, metavar=("REPO", "URL", "BRANCHES"),
+                             help="the GitHub address and comma-separated branches a repository's code must match")
     return ap.parse_args()
 
 
@@ -204,6 +248,12 @@ def set_up_server(args, cfg, host):
     if before and args.read_root:
         fail(f"'{host}' is already listed; only the user changes its read_roots")
     entry = refreshed(before) if before else proposal(host, args.read_root)
+    for name, url, branches in args.code:
+        if name not in entry["repos"] or not GITHUB.match(url) or not all(map(BRANCH.match, branches.split(","))):
+            fail(f"--code takes a repository of {list(entry['repos'])}, its GitHub address and its branches")
+        if "github" in entry["repos"][name]:
+            fail(f"'{name}' already has its GitHub address and branches; only the user changes them")
+        entry["repos"][name] = {**entry["repos"][name], "github": url, "branches": branches.split(",")}
     if args.action == "accept":
         audit(outcome="server entry written", host=host, before=before, entry=entry)
         cfg["servers"][host] = entry
@@ -230,7 +280,7 @@ def remote_command(args, cfg, server, host):
         repo = repository(server, args.repo)
         log = quote(check_path(cfg, server, posixpath.join(server["log_dir"], f"{args.name}.log")))
         job = f"{repo.get('setup', 'true')}; {job_command(server, repo, args.env, args.command)} > {log} 2>&1; echo exit=$? >> {log}"
-        return (f"[ ! -e {log} ] || {{ echo 'log exists, pick another name'; exit 3; }}; "
+        return (code_check(host, server, repo, args.command) + f"[ ! -e {log} ] || {{ echo 'log exists, pick another name'; exit 3; }}; "
                 f"mkdir -p {quote(server['log_dir'])} && cd {quote(repo['path'])} && "
                 f"tmux new-session -d -s cc-{args.name} {quote(job)} && echo started cc-{args.name}, log {log}")
     if args.action == "git":

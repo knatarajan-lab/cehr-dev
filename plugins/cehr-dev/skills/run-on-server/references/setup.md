@@ -21,6 +21,24 @@ The default entry allows a fixed set of jobs of those repositories (`MODULES` an
 to read with `--read-root`. The agent cannot allow any other command this way: for that,
 edit the file yourself, with `servers-template.json` as the reference.
 
+## Which code may run
+
+A job starts only if its checkout is the latest commit of a branch you trust, so each
+repository needs its GitHub address and those branches. Tell the agent the branches, and
+it adds them to the proposal:
+
+    propose <alias> --code cehrgpt https://github.com/<owner>/cehrgpt main,<branch>
+
+This can be set once per repository. After that, only you change it, in the file.
+
+The address is asked from your machine, so `git ls-remote <address>` must work there
+without a password prompt. Before each job the server hashes every tracked file again and
+refuses a changed or missing one, and any `.py`, `.pyc` or `.so` file that is not in the
+commit and sits in the repository's top folder, in `src/`, or beside the Python script
+being run. An extra package in the top folder counts too. Logs, configs, shell scripts
+and output folders do not matter. `PYTHONPATH` may only name the checked repositories or
+their `src` folder.
+
 ## Turning the guard off
 
 If you do not want any of this, run this yourself; the agent is blocked from doing it:
@@ -40,6 +58,8 @@ With that file and no server list, the hook stands down and direct ssh works as 
 | `path` | The repository folder. Its jobs start there; `git` runs there. |
 | `setup` | Run before every job of that repository, for example to activate its environment. |
 | `run` | The commands a job may be, each with any arguments after it. `python -m` also covers `python -u -m` and `torchrun`. Each entry names one job. One that does not, such as `bash scripts/`, `python -m cehrgpt.` or `python -m cehrgpt_turbo.run` with no module after it, is ignored. |
+| `github` | The repository's address, `https://github.com/<owner>/<name>` or `git@github.com:<owner>/<name>`. Without it nothing starts. |
+| `branches` | The branches whose latest commit may run. Without them nothing starts. List only branches whose commits you review. |
 | `log_dir` | Where a started job writes `<name>.log`. Must be inside a `read_roots` folder. |
 | `read_roots` | Folders whose logs and metrics may be read. Absolute paths. |
 | `deny_parts` | Names of folders that hold nothing but data and are never entered for reading. Keep it short: a results folder that also holds a metrics file should stay readable, since data files in it are refused by type anyway. It does not limit which folders a job may work on. |
@@ -74,5 +94,9 @@ trims it.
     `"permissions": {"deny": ["Bash(ssh <alias>:*)", "Bash(scp:*)", "Bash(rsync:*)"]}`
   - An account on the server that cannot read the patient data folders. This is the
     only layer that holds whatever happens on your machine.
+- The code check compares with GitHub, so it does not catch bad code that was pushed to a
+  branch you listed. Protect those branches and review what goes in. It also does not look
+  at installed packages (including a cehrgpt that was installed with pip instead of from
+  the checkout), at `__pycache__`, or at git filters set up on the server.
 - A job you allow can write anything to its log. Keep `run` to commands whose logs you
   would be comfortable reading aloud.
