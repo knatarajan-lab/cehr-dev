@@ -10,9 +10,9 @@ Ask the agent to set up a server by its ssh alias. It runs `propose <alias>`, wh
 on the server for the `cehrgpt` and `cehrgpt-turbo` folders in your home folder and shows
 you the entry it would write. When you say yes it runs `accept <alias>`.
 
-For a server you already listed, the same two commands replace the old catch-all entries
-(`bash scripts/`, `python -m cehrgpt.` and the like) with the fixed jobs. Commands you
-added yourself stay, and so does everything else in the entry. The audit file keeps the
+For a server you already listed, the same two commands replace catch-all entries
+(`bash scripts/`, `python -m cehrgpt.` and the like), which no longer allow anything, with
+the fixed jobs. Jobs you named yourself stay, and so does everything else in the entry. The audit file keeps the
 entry as it was before.
 
 The default entry allows a fixed set of jobs of those repositories (`MODULES` and `RUN` in
@@ -39,7 +39,7 @@ With that file and no server list, the hook stands down and direct ssh works as 
 | `repos` | The repositories on the server, each under a name you choose. Add one entry per repository. With more than one, `start` and `git` take `--repo <name>`. |
 | `path` | The repository folder. Its jobs start there; `git` runs there. |
 | `setup` | Run before every job of that repository, for example to activate its environment. |
-| `run` | The commands a job may be, each with any arguments after it. `python -m` also covers `python -u -m` and `torchrun`. An entry ending in `.` or `/` allows everything that starts with it: avoid `bash scripts/`, which runs any script, and `python -m cehrgpt_turbo.`, whose launcher runs any module. |
+| `run` | The commands a job may be, each with any arguments after it. `python -m` also covers `python -u -m` and `torchrun`. Each entry names one job. One that does not, such as `bash scripts/`, `python -m cehrgpt.` or `python -m cehrgpt_turbo.run` with no module after it, is ignored. |
 | `log_dir` | Where a started job writes `<name>.log`. Must be inside a `read_roots` folder. |
 | `read_roots` | Folders whose logs and metrics may be read. Absolute paths. |
 | `deny_parts` | Names of folders that hold nothing but data and are never entered for reading. Keep it short: a results folder that also holds a metrics file should stay readable, since data files in it are refused by type anyway. It does not limit which folders a job may work on. |

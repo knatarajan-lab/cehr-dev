@@ -29,8 +29,8 @@ RUN = {"cehrgpt": [f"python -m {m}" for m in MODULES] + ["bash scripts/run_linea
 # the hierarchical model goes through the launcher; the probe fit and the original model do not
 RUN["cehrgpt-turbo"] = ([f"python -m cehrgpt_turbo.run {m}" for m in MODULES] + RUN["cehrgpt"]
                         + ["python scripts/build_phenotypes.py"])
-# the catch-all entries `accept` used to write; it takes them out of a listed server
-OLD_RUN = ["bash scripts/"] + [f"python {u}-m {p}." for u in ("", "-u ") for p in ("cehrgpt", "cehrgpt_turbo")]
+# a list entry that names no single job, such as `bash scripts/`: it allows nothing
+CATCH_ALL = re.compile(r"[./]$|^(python3?( -u)?( -c| -m( cehrgpt_turbo\.run)?)?|bash|sh|torchrun|)$")
 # cehrgpt_turbo.run options without a value; the others are written --name=value before the module
 TURBO_FLAGS = {"--group_summary_token", "--remove_duplicates", "--one_shot_decoder", "--one_shot_isolated",
                "--train_one_shot_only", "--one_shot_generation"}
@@ -144,9 +144,9 @@ def plain_command(words):
 
 
 def listed(command, entry):
-    """Whether a list entry allows a command: whole words, or a prefix if the entry ends in '.' or '/'."""
-    entry = entry.replace("python -u -m ", "python -m ")
-    return f"{command} ".startswith(f"{entry} ") or (entry.endswith((".", "/")) and command.startswith(entry))
+    """Whether a list entry names this job; arguments may follow it."""
+    entry = entry.strip().replace("python -u -m ", "python -m ")
+    return not CATCH_ALL.search(entry) and f"{command} ".startswith(f"{entry} ")
 
 
 def job_command(server, repo, env, words):
@@ -154,6 +154,8 @@ def job_command(server, repo, env, words):
     if not any(listed(plain_command(words), entry) for entry in repo.get("run", [])):
         hint = f"; before -m, torchrun takes only --{', --'.join(TORCHRUN)}" if words[0] == "torchrun" else ""
         hint += "; cehrgpt_turbo.run options are written --name=value" if "cehrgpt_turbo.run" in words else ""
+        if any(CATCH_ALL.search(entry.strip()) for entry in repo.get("run", [])):
+            hint += "; entries that name no single job are ignored: offer the user `propose <server>`"
         fail(f"'{' '.join(words)}' is not a listed command: {repo.get('run', [])}{hint}")
     for word in words:
         if not SAFE_ARG.match(word) or ".." in word:
@@ -187,11 +189,11 @@ def parse_args():
 
 
 def refreshed(server):
-    """A listed server's entry with RUN in place of OLD_RUN; the user's own commands and all else stay."""
+    """A listed server's entry with RUN in place of catch-alls; the jobs the user named and all else stay."""
     repos = {}
     for name, repo in server.get("repos", {}).items():
         jobs = RUN.get(name) or RUN.get(posixpath.basename(repo["path"].rstrip("/")))
-        own = [entry for entry in repo.get("run", []) if entry not in OLD_RUN + (jobs or [])]
+        own = [e for e in repo.get("run", []) if not CATCH_ALL.search(e.strip()) and e not in (jobs or [])]
         repos[name] = {**repo, "run": jobs + own} if jobs else repo
     return {**server, "repos": repos}
 
