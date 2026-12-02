@@ -168,21 +168,21 @@ def job_code(server, repo):
 
 
 def code_check(host, server, repo, words):
-    """Shell lines that stop a start unless the code on the server is the tip of a listed branch on GitHub."""
+    """Shell lines that stop a start unless the code on the server is the tip of a branch on GitHub."""
     script = next((w for w in words[:3] if w.endswith(".py")), None)  # python also imports from its script's folder
     lines = ""
     for r in job_code(server, repo):
-        url, branches = r.get("github", ""), r.get("branches", [])
-        if not GITHUB.match(url) or not branches or not all(BRANCH.match(b) for b in branches):
-            fail(f"{r['path']} has no `github` address and `branches` to check its code against; see references/setup.md")
+        url = r.get("github", "")
+        if not GITHUB.match(url):
+            fail(f"{r['path']} has no `github` address to check its code against; see references/setup.md")
         # asked from this machine, so nothing on the server can change the answer
-        tips = subprocess.run(["git", "ls-remote", url, *[f"refs/heads/{b}" for b in branches]], capture_output=True,
-                              text=True, cwd="/", env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        tips = subprocess.run(["git", "ls-remote", "--heads", url], capture_output=True, text=True, cwd="/",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         if tips.returncode:
             fail(f"cannot read the branches of {url}: {tips.stderr.strip()[:200]}")
         head = ssh(host, f"git -C {quote(r['path'])} rev-parse HEAD")[1].strip()
         if head not in [line.split()[0] for line in tips.stdout.splitlines()]:
-            fail(f"{r['path']} is at {head[:60]}, which is not the latest commit of {branches} on GitHub")
+            fail(f"{r['path']} is at {head[:60]}, which is not the latest commit of any branch of {url}")
         folders = ["src"] + ([posixpath.dirname(script) or "."] if script and r is repo else [])
         lines += SAME_CODE.format(path=quote(r["path"]), head=head, folders=" ".join(map(quote, folders)))
     return lines
@@ -227,8 +227,8 @@ def parse_args():
     p["tail"].add_argument("-n", type=int, default=50)
     for name in ("propose", "accept"):
         p[name].add_argument("--read-root", action="append", default=[], help="another folder of logs and metrics")
-        p[name].add_argument("--code", action="append", default=[], nargs=3, metavar=("REPO", "URL", "BRANCHES"),
-                             help="the GitHub address and comma-separated branches a repository's code must match")
+        p[name].add_argument("--code", action="append", default=[], nargs=2, metavar=("REPO", "URL"),
+                             help="the GitHub address a repository's code must match")
     return ap.parse_args()
 
 
@@ -248,12 +248,12 @@ def set_up_server(args, cfg, host):
     if before and args.read_root:
         fail(f"'{host}' is already listed; only the user changes its read_roots")
     entry = refreshed(before) if before else proposal(host, args.read_root)
-    for name, url, branches in args.code:
-        if name not in entry["repos"] or not GITHUB.match(url) or not all(map(BRANCH.match, branches.split(","))):
-            fail(f"--code takes a repository of {list(entry['repos'])}, its GitHub address and its branches")
+    for name, url in args.code:
+        if name not in entry["repos"] or not GITHUB.match(url):
+            fail(f"--code takes a repository of {list(entry['repos'])} and its GitHub address")
         if "github" in entry["repos"][name]:
-            fail(f"'{name}' already has its GitHub address and branches; only the user changes them")
-        entry["repos"][name] = {**entry["repos"][name], "github": url, "branches": branches.split(",")}
+            fail(f"'{name}' already has its GitHub address; only the user changes it")
+        entry["repos"][name] = {**entry["repos"][name], "github": url}
     if args.action == "accept":
         audit(outcome="server entry written", host=host, before=before, entry=entry)
         cfg["servers"][host] = entry

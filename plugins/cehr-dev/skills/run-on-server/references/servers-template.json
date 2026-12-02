@@ -15,9 +15,6 @@
           "path": "/absolute/path/to/the/repository",
           "setup": "source .venv/bin/activate",
           "github": "https://github.com/<owner>/<repository>",
-          "branches": [
-            "main"
-          ],
           "run": [
             "python -m <package>.<module>",
             "bash scripts/<script>.sh"

@@ -29,7 +29,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/run-on-server/scripts/remote.py <action> <s
 | `git <server> status\|fetch\|pull` and `git <server> checkout <branch>` | In a repository folder on the server |
 | `tail <server> <path> [-n N]` | The last lines, 300 at most, of a log or metrics file |
 | `du <server> <folder>` | The total size of each `*features_with_label` and `*dataset_prepared*` folder at, or up to four levels under, a folder |
-| `propose <server>`, `accept <server>` | Show, then write, the default entry for a server that is not listed; `--read-root <folder>` adds a folder of logs and metrics. For a listed server: swap the old catch-all commands for the fixed jobs, and change nothing else. `--code <repo> <GitHub address> <branch,branch>` sets what a repository's code must match, once |
+| `propose <server>`, `accept <server>` | Show, then write, the default entry for a server that is not listed; `--read-root <folder>` adds a folder of logs and metrics. For a listed server: swap the old catch-all commands for the fixed jobs, and change nothing else. `--code <repo> <GitHub address>` sets what a repository's code must match, once |
 
 A listed `python -m` command may also start through `torchrun`, as in `torchrun
 --nproc_per_node=2 -m cehrgpt.runners.hf_cehrgpt_pretrain_runner`; only
@@ -52,11 +52,11 @@ then `CLAUDE.md`) in the local checkout of that repository, and follow its notes
 job is not listed there, or there is no such section, ask the user which command to run.
 
 **The code must be what is on GitHub.** `start` refuses unless the checkout is at the
-latest commit of a branch the user listed, with no changed file and no extra Python file
+latest commit of a branch on GitHub, with no changed file and no extra Python file
 where an import would find it. Jobs of cehrgpt-turbo need the cehrgpt checkout to match
 too. Tell the user which file or commit differs. Do not delete, commit or push anything to
 get past it; a `git pull` or `checkout` needs their word, as always. When a repository has
-no branches listed, ask the user which to trust; never choose them yourself.
+no GitHub address listed, offer the user `propose <server> --code`.
 
 **When something is refused, stop.** Do not look for another way in: no plain ssh, no
 copying files off the server, and no job whose purpose is to print data into a log.
