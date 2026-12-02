@@ -20,7 +20,7 @@ from shlex import quote
 
 FOLDER = os.path.expanduser("~/.config/cehr-dev")
 CONFIG, AUDIT = os.path.join(FOLDER, "servers.json"), os.path.join(FOLDER, "audit.jsonl")
-# what `accept` writes for a new server: these jobs of these repositories, nothing else
+# the jobs these repositories may run on every listed server; `run` in the user's file adds more
 MODULES = ["cehrgpt.runners.hf_cehrgpt_pretrain_runner", "cehrgpt.runners.hf_cehrgpt_finetune_runner",
            "cehrgpt.tools.linear_prob.compute_cehrgpt_features", "cehrgpt.tools.linear_prob.train_with_cehrgpt_features",
            "cehrgpt.time_to_event.time_to_event_prediction", "cehrgpt.generation.generate_batch_hf_gpt_sequence",
@@ -100,8 +100,7 @@ def proposal(host, read_roots):
         name, venv = found.get("repo"), found.get("venv")
         if name in RUN:
             repos[name] = {"path": f"{home}/{name}",
-                           "setup": f"source {venv}/bin/activate" if venv in (".venv", "venv") else "true",
-                           "run": RUN[name]}
+                           "setup": f"source {venv}/bin/activate" if venv in (".venv", "venv") else "true"}
     if not repos:
         fail(f"none of {list(RUN)} found in {home} on {host}; the user writes this entry by hand")
     if any(not root.startswith("/") or ".." in root for root in read_roots):
@@ -127,6 +126,11 @@ def check_path(cfg, server, path):
     return path
 
 
+def jobs(name, repo):
+    """What a repository may run: the fixed jobs if it is a known one, and the user's own."""
+    return (RUN.get(name) or RUN.get(posixpath.basename(repo["path"].rstrip("/"))) or []) + repo.get("run", [])
+
+
 def repository(server, name):
     """The repository a job or git command works in; a server may list several."""
     repos = server.get("repos", {})
@@ -134,6 +138,7 @@ def repository(server, name):
         name = next(iter(repos))
     if name not in repos:
         fail(f"choose a listed repository with --repo: {', '.join(repos) or 'none listed'}")
+    repos[name]["run"] = jobs(name, repos[name])  # in memory only
     return repos[name]
 
 
@@ -194,7 +199,7 @@ def job_command(server, repo, env, words):
         hint = f"; before -m, torchrun takes only --{', --'.join(TORCHRUN)}" if words[0] == "torchrun" else ""
         hint += "; cehrgpt_turbo.run options are written --name=value" if "cehrgpt_turbo.run" in words else ""
         if any(CATCH_ALL.search(entry.strip()) for entry in repo.get("run", [])):
-            hint += "; entries that name no single job are ignored: offer the user `propose <server>`"
+            hint += "; entries that name no single job are ignored"
         fail(f"'{' '.join(words)}' is not a listed command: {repo.get('run', [])}{hint}")
     for word in words:
         if not SAFE_ARG.match(word) or ".." in word:
@@ -232,22 +237,12 @@ def parse_args():
     return ap.parse_args()
 
 
-def refreshed(server):
-    """A listed server's entry with RUN in place of catch-alls; the jobs the user named and all else stay."""
-    repos = {}
-    for name, repo in server.get("repos", {}).items():
-        jobs = RUN.get(name) or RUN.get(posixpath.basename(repo["path"].rstrip("/")))
-        own = [e for e in repo.get("run", []) if not CATCH_ALL.search(e.strip()) and e not in (jobs or [])]
-        repos[name] = {**repo, "run": jobs + own} if jobs else repo
-    return {**server, "repos": repos}
-
-
 def set_up_server(args, cfg, host):
-    """`propose` shows the entry of a new server, or a listed one with its jobs refreshed; `accept` also writes it."""
+    """`propose` shows the entry of a new server, or a listed one with --code added; `accept` also writes it."""
     before = cfg["servers"].get(host)
-    if before and args.read_root:
-        fail(f"'{host}' is already listed; only the user changes its read_roots")
-    entry = refreshed(before) if before else proposal(host, args.read_root)
+    if before and (args.read_root or not args.code):
+        fail(f"'{host}' is already listed; only --code can be added, the rest is the user's to change")
+    entry = {**before, "repos": dict(before["repos"])} if before else proposal(host, args.read_root)
     for name, url in args.code:
         if name not in entry["repos"] or not GITHUB.match(url):
             fail(f"--code takes a repository of {list(entry['repos'])} and its GitHub address")
@@ -260,10 +255,8 @@ def set_up_server(args, cfg, host):
         with os.fdopen(os.open(CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(cfg, f, indent=2)
     print(json.dumps({host: entry}, indent=2))
-    for name, repo in (before or {}).get("repos", {}).items():
-        new = entry["repos"][name]["run"]
-        print(f"{name}: removed {[e for e in repo.get('run', []) if e not in new]}, "
-              f"added {[e for e in new if e not in repo.get('run', [])]}")
+    for name, repo in entry["repos"].items():
+        print(f"{name} may run: {[job for job in jobs(name, repo) if not CATCH_ALL.search(job.strip())]}")
 
 
 def remote_command(args, cfg, server, host):
