@@ -14,10 +14,10 @@
         "<repository name>": {
           "path": "/absolute/path/to/the/repository",
           "setup": "source .venv/bin/activate",
+          "github": "https://github.com/<owner>/<repository>",
           "run": [
-            "python -m <package>.",
-            "python -u -m <package>.",
-            "bash scripts/"
+            "python -m <package>.<module>",
+            "bash scripts/<script>.sh"
           ]
         }
       },

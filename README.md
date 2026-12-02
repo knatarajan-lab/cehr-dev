@@ -12,7 +12,7 @@ carries a set of skills for day-to-day development.
 | `refactor` | Restructures code without changing what it does, on the same principles and in the same four stages as `implement-feature`. Handles one well-scoped area (such as a collator's batch assembly) or one pattern across the codebase; merges similar functions and splits monolithic ones; shows that tests and real outputs are the same before and after, on a test dataset on a server when needed. |
 | `tester` | Independent tester for a change someone else wrote. Runs the existing tests, adds a few targeted tests only where the change leaves new behaviour uncovered, and removes or merges duplicate tests in the files involved. Changes no source files. |
 | `reviewer` | Reviews a pull request, branch or diff against the standards the two skills above set: is it correct, is every line needed, does it follow the repository's patterns, and are its tests necessary and sufficient. Read-only; posts to the pull request only when asked. |
-| `run-on-server` | Runs whitelisted commands on your servers over ssh: machine status, starting and stopping jobs, syncing code, and reading training logs and metrics. It never reads patient-level data: a script checks every command and path against your list, a hook blocks all direct ssh by default, and every call is recorded in an audit file. |
+| `run-on-server` | Runs whitelisted commands on your servers over ssh: machine status, starting and stopping jobs, syncing code, and reading training logs and metrics. It never reads patient-level data: a script checks every command against a fixed job list plus your own, and every path against your list, a job starts only if its code matches a branch on GitHub, a hook blocks all direct ssh by default, and every call is recorded in an audit file. |
 
 ## Install
 
@@ -93,7 +93,7 @@ never approves, requests changes or merges.
 ```
 
 On first use the agent offers to set up your server list: name an ssh alias and it
-proposes an entry that allows every cehrgpt and cehrgpt-turbo command on that server and
+proposes an entry that allows a fixed set of cehrgpt and cehrgpt-turbo jobs on that server and
 the reading of its logs and metrics, then writes it when you agree. Anything beyond that
 default is your own edit; see `plugins/cehr-dev/skills/run-on-server/references/setup.md`.
 
