@@ -23,8 +23,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/run-on-server/scripts/remote.py <action> <s
 | Action | What it does |
 |---|---|
 | `status <server>` | GPUs, memory, disk, load and the largest processes |
-| `jobs <server>` | The tmux sessions |
-| `start <server> <name> [--repo NAME] [--env KEY=VALUE] -- <command>` | Start a listed command in tmux session `cc-<name>`; its output goes to `<log_dir>/<name>.log` |
+| `jobs <server>` | The running jobs: tmux sessions, and jobs started on a server without tmux |
+| `start <server> <name> [--repo NAME] [--env KEY=VALUE] -- <command>` | Start a listed command as job `cc-<name>`, in tmux where the server has it and detached otherwise; its output goes to `<log_dir>/<name>.log` |
 | `stop <server> <name>` | Stop `cc-<name>` |
 | `git <server> status\|fetch\|pull` and `git <server> checkout <branch>` | In a repository folder on the server |
 | `tail <server> <path> [-n N]` | The last lines, 300 at most, of a log or metrics file |
