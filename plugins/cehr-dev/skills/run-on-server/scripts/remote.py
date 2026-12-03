@@ -39,7 +39,7 @@ READ_NAMES = ["*.log", "trainer_state.json", "metrics.json", "*_metrics.json", "
 # folders whose total size `du` may report; a `size_names` list in the user's file replaces it
 SIZE_NAMES = ["*features_with_label", "*dataset_prepared*"]
 PROBE = ('printf "home=%s\\n" "$HOME"; for d in ' + " ".join(RUN) + '; do [ -d "$HOME/$d/.git" ] && '
-         'printf "repo=%s venv=%s\\n" "$d" "$(for v in .venv venv; do [ -f "$HOME/$d/$v/bin/activate" ] && echo $v && break; done)"; done')
+         'printf "repo=%s venv=%s\\n" "$d" "$(for v in .venv venv; do [ -f "$HOME/$d/$v/bin/activate" ] && echo $v && break; done)"; done; true')
 # never readable, whatever the list says
 DATA_SUFFIXES = (".parquet", ".arrow", ".feather", ".pkl", ".pickle", ".npy", ".npz", ".pt",
                  ".pth", ".bin", ".safetensors", ".h5", ".hdf5", ".db", ".sqlite", ".jsonl")
