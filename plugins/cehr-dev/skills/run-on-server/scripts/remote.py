@@ -285,17 +285,24 @@ def remote_command(args, cfg, server, host):
         fail("job name: letters, digits, _ and - only")
     if args.action == "status":
         return STATUS
+    # a server without tmux: the job is its own process group, its number is in <log_dir>/<name>.pid
+    pids = quote(server["log_dir"])
     if args.action == "jobs":
-        return "tmux ls 2>/dev/null || echo 'no tmux sessions'"
+        return ("{ tmux ls 2>/dev/null; for f in " + pids + "/*.pid; do [ -e \"$f\" ] && kill -0 \"$(cat \"$f\")\" 2>/dev/null && "
+                "echo \"cc-$(basename \"$f\" .pid): running without tmux\"; done; } | grep . || echo 'no tmux sessions'")
     if args.action == "stop":
-        return f"tmux kill-session -t cc-{args.name} && echo stopped cc-{args.name}"
+        pid = f"{pids}/{args.name}.pid"
+        return (f"{{ tmux kill-session -t cc-{args.name} 2>/dev/null || "
+                f"{{ kill -- -\"$(cat {pid})\" && rm -f {pid}; }}; }} && echo stopped cc-{args.name}")
     if args.action == "start":
         repo = repository(server, args.repo)
         log = quote(check_path(cfg, server, posixpath.join(server["log_dir"], f"{args.name}.log")))
         job = f"{repo.get('setup', 'true')}; {job_command(server, repo, args.env, args.command)} > {log} 2>&1; echo exit=$? >> {log}"
         return (code_check(host, server, repo, args.command) + f"[ ! -e {log} ] || {{ echo 'log exists, pick another name'; exit 3; }}; "
                 f"mkdir -p {quote(server['log_dir'])} && cd {quote(repo['path'])} && "
-                f"tmux new-session -d -s cc-{args.name} {quote(job)} && echo started cc-{args.name}, log {log}")
+                f"if command -v tmux >/dev/null; then tmux new-session -d -s cc-{args.name} {quote(job)}; else "
+                f"setsid bash -c {quote(f'echo $$ > {pids}/{args.name}.pid; {job}; rm -f {pids}/{args.name}.pid')} "
+                f">/dev/null 2>&1 </dev/null & fi && echo started cc-{args.name}, log {log}")
     if args.action == "git":
         if args.what == "checkout" and not (args.branch and BRANCH.match(args.branch)):
             fail("checkout needs a plain branch name")
